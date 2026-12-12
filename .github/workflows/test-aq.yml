@@ -14,4 +14,5 @@ jobs:
           echo "== Candidats"; curl -sS -G "$B/findAddressCandidates" --data-urlencode "SingleLine=$Q" -d f=json -d outSR=4326 -d maxLocations=5 -d outFields=* \
             | python3 -c "import sys,json;d=json.load(sys.stdin);print(d.get('error'));[print('CAND', c['address'], c['score'], c['location']) for c in d.get('candidates',[])]"
           echo "== Suggestions"; curl -sS -G "$B/suggest" --data-urlencode "text=$Q" -d f=json -d maxSuggestions=5 | head -c 800; echo
-          echo "== CORS"; curl -sS -o /dev/null -D - -H "Origin: https://nadji-b02.github.io" -G "$B/findAddressCandidates" --data-urlencode "SingleLine=$Q" -d f=json | grep -i "access-control\|HTTP/" 
+          echo "== CORS (en-têtes complets)"; curl -sS -o /dev/null -D - -H "Origin: https://nadji-b02.github.io" -G "$B/suggest" --data-urlencode "text=$Q" -d f=json | sed 's/^/HDR /'
+          echo "== JSONP"; curl -sS -G "$B/suggest" --data-urlencode "text=$Q" -d f=json -d callback=essCb -d maxSuggestions=1 | head -c 120 | sed 's/^/JSONP /'; echo
