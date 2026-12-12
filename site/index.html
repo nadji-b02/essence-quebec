@@ -894,7 +894,7 @@ $('carYear').addEventListener('change', ()=>{
   store.set('set',set); carNote(); render();
 });
 
-/* ---------- Recherche d'adresses (Photon, données OpenStreetMap) ---------- */
+/* ---------- Recherche d'adresses (Adresses Québec, et Photon avec les données OpenStreetMap) ---------- */
 const POSTAL = /^[a-z]\d[a-z]\s?(\d[a-z]\d)?$/i;
 let acCtl = null;
 function fmtPlace(p){
@@ -913,6 +913,25 @@ async function photon(q){
   const j = await r.json(), seen = new Set();
   return (j.features||[]).map(f=>({lat:f.geometry.coordinates[1], lon:f.geometry.coordinates[0], label:fmtPlace(f.properties||{})}))
     .filter(x=>x.label && !seen.has(x.label) && seen.add(x.label));
+}
+/* Adresses Québec : géocodeur officiel du gouvernement du Québec (toutes les adresses civiques de la province, gratuit) */
+const AQ = 'https://servicescarto.mrnf.gouv.qc.ca/pes/rest/services/Territoire/Adresse_Geocodage/GeocodeServer';
+const aqFmt = t => String(t||'').replace(/ ([A-Z]\d[A-Z]) ?(\d[A-Z]\d)$/, ' $1 $2');
+let aqCtl = null;
+async function aqSuggest(q){
+  if (aqCtl) aqCtl.abort();
+  aqCtl = new AbortController();
+  const loc = pos ? `&location=${pos.lon.toFixed(3)},${pos.lat.toFixed(3)}` : '';
+  const r = await fetch(`${AQ}/suggest?f=json&maxSuggestions=6&text=${encodeURIComponent(q)}${loc}`, {signal:aqCtl.signal});
+  if (!r.ok) throw new Error(r.status);
+  const j = await r.json();
+  return (j.suggestions||[]).filter(x=>x.text).map(x=>({aq:x.magicKey, raw:x.text, label:aqFmt(x.text)}));
+}
+async function aqFind(q, key){
+  const r = await fetch(`${AQ}/findAddressCandidates?f=json&outSR=4326&maxLocations=1&SingleLine=${encodeURIComponent(q)}${key ? '&magicKey='+encodeURIComponent(key) : ''}`);
+  if (!r.ok) throw new Error(r.status);
+  const c = ((await r.json()).candidates||[])[0];
+  return c && c.score >= 80 ? {lat:c.location.y, lon:c.location.x, label:aqFmt(c.address)} : null;
 }
 let PLACES = store.get('places', []);
 function myPlaces(q){ const n=norm(q); return PLACES.filter(p=>norm(p.name).includes(n) || norm(p.label).includes(n)).map(p=>({...p, mine:true})); }
@@ -950,6 +969,7 @@ async function geocode(q){
   const exact = PLACES.find(p=>norm(p.name)===norm(q)); if (exact) return exact;
   if (POSTAL.test(q)) return locate(q);
   if (GKEY) { try { const g = await gSuggest(q); if (g && g.length) return await gDetails(g[0]); } catch(e) {} }
+  if (/^\d/.test(q)) { try { const a = await aqFind(q); if (a) return a; } catch(e) {} }
   try { const r = await photon(q); if (r.length) return r[0]; } catch(e) {}
   return locate(q);
 }
@@ -966,14 +986,20 @@ function attachAC(inp){
       let fromGoogle = false;
       if (!POSTAL.test(q)) {
         try { const g = await gSuggest(q); if (g) { r = g; fromGoogle = true; } } catch(e) { if (e.name==='AbortError') return; }
-        if (!fromGoogle) { try { r = await photon(q); } catch(e) { if (e.name==='AbortError') return; } }
+        if (!fromGoogle) {
+          // Adresse avec numéro : Adresses Québec d'abord (complet et officiel); nom de commerce ou de lieu : Photon d'abord.
+          const [a, b] = await Promise.allSettled([aqSuggest(q), photon(q)]);
+          if ([a, b].some(x=>x.status==='rejected' && x.reason && x.reason.name==='AbortError')) return;
+          const A = a.status==='fulfilled' ? a.value : [], P = b.status==='fulfilled' ? b.value : [], seen = new Set();
+          r = (/^\d/.test(q) ? [...A, ...P] : [...P, ...A]).filter(x=>{ const k=norm(x.label); return !seen.has(k) && seen.add(k); });
+        }
       }
       const loc = locate(q); if (loc && !r.some(x=>x.label===loc.label)) r.push(loc);
       if (inp.value.trim()!==q) return;
       const mine = myPlaces(q);
       items = [...mine, ...r].slice(0,7);
       ul.innerHTML = items.map((x,i)=>`<li><button type="button" data-i="${i}">${x.mine ? `★ ${esc(x.name)}<small>${esc(x.label)}</small>` : x.gid ? `${esc(x.main)}<small>${esc(x.sub)}</small>` : esc(x.label)}</button></li>`).join('')
-        + (fromGoogle ? '<li class="gattr">Résultats fournis par Google Maps</li>' : '');
+        + (fromGoogle ? '<li class="gattr">Résultats fournis par Google Maps</li>' : items.some(x=>x.aq) ? '<li class="gattr">Adresses : Adresses Québec, gouvernement du Québec (CC BY 4.0)</li>' : '');
       ul.hidden = !items.length;
     }, 400);
   });
@@ -981,9 +1007,9 @@ function attachAC(inp){
   ul.addEventListener('click', async e=>{
     const b=e.target.closest('button'); if (!b) return;
     const x=items[+b.dataset.i]; inp.value=x.label; ul.hidden=true;
-    if (x.gid) {
+    if (x.gid || x.aq) {
       inp._pick=null; inp.disabled=true;
-      try { const d = await gDetails(x); inp._pick = d; inp.value = d.label; } catch(err) { inp._pick = null; }
+      try { const d = x.gid ? await gDetails(x) : await aqFind(x.raw, x.aq); inp._pick = d; if (d) inp.value = d.label; } catch(err) { inp._pick = null; }
       inp.disabled=false;
     } else inp._pick=x;
   });
