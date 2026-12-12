@@ -1,0 +1,17 @@
+name: Test Adresses Québec
+on:
+  workflow_dispatch:
+    inputs:
+      q: { description: "Adresse", default: "978 rang Saint-François Terrebonne" }
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - env: { Q: "${{ inputs.q }}" }
+        run: |
+          B="https://servicescarto.mern.gouv.qc.ca/pes/rest/services/Territoire/AdressesQuebec_Geocodage/GeocodeServer"
+          echo "== Service"; curl -sS "$B?f=json" | python3 -c "import sys,json;d=json.load(sys.stdin);print({k:d.get(k) for k in ('capabilities','singleLineAddressField','spatialReference')}); print('suggest' , [x for x in d if 'uggest' in x])" || true
+          echo "== Candidats"; curl -sS -G "$B/findAddressCandidates" --data-urlencode "SingleLine=$Q" -d f=json -d outSR=4326 -d maxLocations=5 -d outFields=* \
+            | python3 -c "import sys,json;d=json.load(sys.stdin);print(d.get('error'));[print('CAND', c['address'], c['score'], c['location']) for c in d.get('candidates',[])]"
+          echo "== Suggestions"; curl -sS -G "$B/suggest" --data-urlencode "text=$Q" -d f=json -d maxSuggestions=5 | head -c 800; echo
+          echo "== CORS"; curl -sS -o /dev/null -D - -H "Origin: https://nadji-b02.github.io" -G "$B/findAddressCandidates" --data-urlencode "SingleLine=$Q" -d f=json | grep -i "access-control\|HTTP/" 
