@@ -30,7 +30,7 @@ async def main():
         await pg.click('#posform .sug button[data-i="0"]'); await pg.wait_for_timeout(2000)
         await pg.locator("#posform").evaluate("f=>f.requestSubmit()"); await pg.wait_for_timeout(1500)
         print("Position choisie :", await pg.inner_text("#poslbl"), "|", (await pg.inner_text("#hero")).replace("\n", " / ")[:150])
-        await pg.click("#gps"); await pg.wait_for_timeout(2000)
+        await pg.reload(); await pg.wait_for_timeout(2500)
         print("Colonnes signalement/fraîcheur :", await pg.evaluate("fetch('stations.json?t='+Date.now()).then(r=>r.json()).then(d=>{const s=d.stations; return {colonnes: s[0].length, avecDate: s.filter(x=>x[12]).length, signales: s.filter(x=>x[11]).length}})"))
         print("Ouvertes seulement :", await pg.is_checked("#openCk"))
         print("Station conseillée :", (await pg.inner_text("#hero")).replace("\n", " / ")[:220])
